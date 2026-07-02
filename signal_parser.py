@@ -56,8 +56,22 @@ def append_to_sheet(client, flattened_rows):
     try:
         spreadsheet = client.open(SPREADSHEET_NAME)
         worksheet = spreadsheet.worksheet(WORKSHEET_NAME)
-        worksheet.append_rows(flattened_rows, value_input_option="USER_ENTERED")
-        logger.info(f"Successfully appended {len(flattened_rows)} rows to Google Sheet.")
+        
+        # 1. Find the first empty row by checking the length of ONLY Column A
+        next_row = len(worksheet.col_values(1)) + 1
+        
+        # 2. Update the specific cell range to preserve formulas in Columns Q-V
+        end_row = next_row + len(flattened_rows) - 1
+        cell_range = f"A{next_row}:P{end_row}"
+        
+        try:
+            # For gspread < 6.0
+            worksheet.update(cell_range, flattened_rows, value_input_option="USER_ENTERED")
+        except TypeError:
+            # For gspread >= 6.0, where argument order changed to update(values, range_name, ...)
+            worksheet.update(flattened_rows, cell_range, value_input_option="USER_ENTERED")
+            
+        logger.info(f"Successfully appended {len(flattened_rows)} rows to Google Sheet starting at row {next_row}.")
     except Exception as e:
         logger.error(f"Failed to append to Google Sheet: {e}")
         raise
