@@ -11,8 +11,7 @@ import shutil
 import logging
 from datetime import datetime
 
-import gspread
-from oauth2client.service_account import ServiceAccountCredentials
+import sqlite3
 
 # ==================== CONFIG ====================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -20,12 +19,8 @@ INCOMING_DIR = os.path.join(BASE_DIR, "signals", "incoming")
 PROCESSED_DIR = os.path.join(BASE_DIR, "signals", "processed")
 ERRORS_DIR = os.path.join(BASE_DIR, "signals", "errors")
 
-# Google Sheets
-SPREADSHEET_NAME = "signal-eval"
-WORKSHEET_NAME = "signals"
-
-# Service Account Key (place your JSON key file here)
-SERVICE_ACCOUNT_FILE = os.path.join(BASE_DIR, "service_account.json")
+# SQLite DB
+DB_FILE = os.path.join(BASE_DIR, "signals.db")
 
 # Logging
 logging.basicConfig(
@@ -38,42 +33,64 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# ==================== GOOGLE SHEETS SETUP ====================
-def get_gspread_client():
-    """Authenticate and return gspread client."""
-    if not os.path.exists(SERVICE_ACCOUNT_FILE):
-        raise FileNotFoundError(f"Service account key not found at: {SERVICE_ACCOUNT_FILE}")
-    
-    scope = [
-        "https://spreadsheets.google.com/feeds",
-        "https://www.googleapis.com/auth/drive"
-    ]
-    creds = ServiceAccountCredentials.from_json_keyfile_name(SERVICE_ACCOUNT_FILE, scope)
-    return gspread.authorize(creds)
+# ==================== SQLITE DB SETUP ====================
+def init_db():
+    """Initialize the SQLite database and create table if it doesn't exist."""
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS signals (
+            id TEXT PRIMARY KEY,
+            agent TEXT,
+            market TEXT,
+            timestamp TEXT,
+            market_regime TEXT,
+            asset TEXT,
+            direction TEXT,
+            confidence REAL,
+            entry REAL,
+            tp_1 REAL,
+            tp_2 REAL,
+            sl REAL,
+            expires_at TEXT,
+            expected_move TEXT,
+            status TEXT,
+            reasoning TEXT,
+            exit_price REAL,
+            exit_time TEXT,
+            pnl_pct REAL,
+            hit_tp BOOLEAN,
+            hit_sl BOOLEAN,
+            final_outcome TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
 
-def append_to_sheet(client, flattened_rows):
-    """Append rows to the signals worksheet."""
+def insert_into_db(flattened_rows):
+    """Insert rows into the SQLite signals table."""
     try:
-        spreadsheet = client.open(SPREADSHEET_NAME)
-        worksheet = spreadsheet.worksheet(WORKSHEET_NAME)
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
         
-        # 1. Find the first empty row by checking the length of ONLY Column A
-        next_row = len(worksheet.col_values(1)) + 1
-        
-        # 2. Update the specific cell range to preserve formulas in Columns Q-V
-        end_row = next_row + len(flattened_rows) - 1
-        cell_range = f"A{next_row}:P{end_row}"
-        
-        try:
-            # For gspread < 6.0
-            worksheet.update(cell_range, flattened_rows, value_input_option="USER_ENTERED")
-        except TypeError:
-            # For gspread >= 6.0, where argument order changed to update(values, range_name, ...)
-            worksheet.update(flattened_rows, cell_range, value_input_option="USER_ENTERED")
+        extended_rows = []
+        for row in flattened_rows:
+            # Flattened row currently has 16 items. We need 22.
+            # Append 6 NULLs for the evaluation columns.
+            extended_row = tuple(row) + (None, None, None, None, None, None)
+            extended_rows.append(extended_row)
             
-        logger.info(f"Successfully appended {len(flattened_rows)} rows to Google Sheet starting at row {next_row}.")
+        cursor.executemany('''
+            INSERT OR REPLACE INTO signals 
+            (id, agent, market, timestamp, market_regime, asset, direction, confidence, entry, tp_1, tp_2, sl, expires_at, expected_move, status, reasoning, exit_price, exit_time, pnl_pct, hit_tp, hit_sl, final_outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', extended_rows)
+        
+        conn.commit()
+        conn.close()
+        logger.info(f"Successfully inserted {len(flattened_rows)} rows into SQLite DB.")
     except Exception as e:
-        logger.error(f"Failed to append to Google Sheet: {e}")
+        logger.error(f"Failed to insert into SQLite DB: {e}")
         raise
 
 # ==================== SIGNAL EXTRACTION ====================
@@ -157,10 +174,10 @@ def flatten_signal(signal_data: dict, source_file: str = "") -> list:
 # ==================== MAIN PROCESSING ====================
 def process_incoming_files():
     """Main loop: scan incoming, parse, append to sheet, move files."""
-    if not os.path.exists(INCOMING_DIR):
-        os.makedirs(INCOMING_DIR, exist_ok=True)
-        logger.info("Created incoming directory.")
-        return
+    for d in [INCOMING_DIR, PROCESSED_DIR, ERRORS_DIR]:
+        if not os.path.exists(d):
+            os.makedirs(d, exist_ok=True)
+            logger.info(f"Created directory: {d}")
 
     files = [f for f in os.listdir(INCOMING_DIR) if f.endswith((".txt", ".json", ".md"))]
     
@@ -169,9 +186,9 @@ def process_incoming_files():
         return
 
     try:
-        client = get_gspread_client()
+        init_db()
     except Exception as e:
-        logger.error(f"Google Sheets authentication failed: {e}")
+        logger.error(f"Database initialization failed: {e}")
         return
 
     for filename in files:
@@ -189,7 +206,7 @@ def process_incoming_files():
         try:
             flattened_rows = flatten_signal(signal_data, filename)
             if flattened_rows:
-                append_to_sheet(client, flattened_rows)
+                insert_into_db(flattened_rows)
                 # Move to processed
                 shutil.move(filepath, os.path.join(PROCESSED_DIR, filename))
                 logger.info(f"Successfully processed and moved {filename} to processed.")

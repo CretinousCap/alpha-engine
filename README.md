@@ -1,12 +1,12 @@
 # signal-eval - Phase 1.5 Ingestion & Evaluation Engine
 
-Lightweight Python system that extracts structured trading signals from AI chat outputs and appends them to Google Sheets. Phase 1.5 introduces automated evaluation formulas and a multi-agent leaderboard.
+Lightweight Python system that extracts structured trading signals from AI chat outputs and inserts them into a local SQLite database (`signals.db`). Phase 1.5 introduces automated evaluation formulas and a multi-agent leaderboard.
 
 ## Directory Structure
 ```
 /signal-eval/
 ├── signal_parser.py          # Main parser script
-├── service_account.json      # Google Service Account key (you must add this)
+├── signals.db                # Auto-generated SQLite database
 ├── signals/
 │   ├── incoming/             # Drop raw text/JSON files here
 │   ├── processed/            # Successfully parsed files move here
@@ -26,36 +26,13 @@ We run a multi-agent leaderboard to benchmark the trading edges of various LLMs.
 
 ## Setup Instructions
 
-### 1. Google Sheets Setup (Phase 1.5)
-1. Create a new Google Sheet named exactly: **signal-eval**
-2. Create a tab/sheet named exactly: **signals**
-3. Add the following **22 column headers** in row 1 (Columns A through V):
-   
-   **Ingested by Python (A-P):**
-   `id`, `agent`, `market`, `timestamp`, `market_regime`, `asset`, `direction`, `confidence`, `entry`, `tp_1`, `tp_2`, `sl`, `expires_at`, `expected_move`, `status`, `reasoning`
-   
-   **Manual/Evaluated (Q-V):**
-   `Exit Price`, `Exit Time`, `PnL %`, `Hit TP_1?`, `Hit SL?`, `Final Outcome`
+### 1. Database Setup
+No manual setup is required! The parser will automatically create a `signals.db` SQLite database file and initialize the `signals` table with the full 22-column schema on its first run.
 
-4. Add the evaluation formulas to row 2 in Columns S, T, U, V and drag them down:
-   - **S (PnL %):** `=IF(ISBLANK(Q2), "", IF(G2="LONG", (Q2-I2)/I2, IF(G2="SHORT", (I2-Q2)/I2, 0)))`
-   - **T (Hit TP_1?):** `=IF(ISBLANK(Q2), FALSE, IF(G2="LONG", Q2>=J2, IF(G2="SHORT", Q2<=J2, FALSE)))`
-   - **U (Hit SL?):** `=IF(ISBLANK(Q2), FALSE, IF(G2="LONG", Q2<=L2, IF(G2="SHORT", Q2>=L2, FALSE)))`
-   - **V (Final Outcome):** `=IF(ISBLANK(Q2), O2, IF(T2=TRUE, "WIN", IF(U2=TRUE, "LOSS", "EXPIRED/CLOSED")))`
+The 22 columns are:
+`id`, `agent`, `market`, `timestamp`, `market_regime`, `asset`, `direction`, `confidence`, `entry`, `tp_1`, `tp_2`, `sl`, `expires_at`, `expected_move`, `status`, `reasoning`, `exit_price`, `exit_time`, `pnl_pct`, `hit_tp`, `hit_sl`, `final_outcome`
 
-### 2. Google Service Account
-1. Go to Google Cloud Console → IAM & Admin → Service Accounts
-2. Create a new service account
-3. Download the JSON key file
-4. Rename it to `service_account.json` and place it in the `/signal-eval/` folder
-5. Share the Google Sheet with the service account email (Editor access)
-
-### 3. Install Dependencies
-```bash
-pip install gspread oauth2client
-```
-
-### 4. Run the Parser
+### 2. Run the Parser
 ```bash
 cd /path/to/signal-eval
 python3 signal_parser.py
@@ -68,11 +45,10 @@ python3 signal_parser.py
 3. Copy the **entire response** (including the `===START_SIGNAL=== ... ===END_SIGNAL===` block).
 4. Save it as a `.txt` file in the `signals/incoming/` folder.
 5. Run `signal_parser.py`.
-6. Data will dynamically map and log into your Google Sheet, preserving all Q-V formulas!
+6. Data will dynamically map and log into your `signals.db` SQLite database.
 
 ## Notes
-- The parser determines the next row by strictly counting the `id` column (Column A).
-- Only Columns A:P are modified, keeping your evaluation formulas perfectly safe.
+- The parser safely extends the 16-item JSON payload into a full 22-column DB row by appending `NULL` values for the evaluation columns (to be updated later during evaluation).
 - Failed files go to `errors/` with logging.
 
 Created for consistent signal tracking and performance analysis.
