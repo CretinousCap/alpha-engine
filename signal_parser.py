@@ -9,7 +9,7 @@ import re
 import json
 import shutil
 import logging
-from datetime import datetime
+from datetime import datetime, UTC
 
 import sqlite3
 
@@ -145,11 +145,11 @@ def flatten_signal(signal_data: dict, source_file: str = "") -> list:
     Column order: [id, agent, market, timestamp, market_regime, asset, direction, confidence, entry, tp_1, tp_2, sl, expires_at, expected_move, status, reasoning]
     """
     rows = []
-    agent = signal_data.get("agent", "unknown")
-    llm_model = signal_data.get("llm_model", "unknown")
-    thinking_effort = signal_data.get("thinking_effort", "unknown")
-    market = signal_data.get("market", "unknown")
-    timestamp = signal_data.get("timestamp", datetime.utcnow().isoformat() + "Z")
+    agent = signal_data.get("agent") or "unknown"
+    llm_model = signal_data.get("llm_model") or "unknown"
+    thinking_effort = signal_data.get("thinking_effort") or "unknown"
+    market = signal_data.get("market") or "unknown"
+    timestamp = signal_data.get("timestamp") or datetime.now(UTC).isoformat().replace("+00:00", "Z")
     market_regime = signal_data.get("market_regime", "")
 
     for sig in signal_data.get("signals", []):
@@ -180,10 +180,6 @@ def flatten_signal(signal_data: dict, source_file: str = "") -> list:
 # ==================== MAIN PROCESSING ====================
 def process_incoming_files():
     """Main loop: scan incoming, parse, append to sheet, move files."""
-    if os.path.exists(DB_FILE):
-        os.remove(DB_FILE)
-        logger.info("Removed old SQLite DB to apply schema upgrade.")
-        
     for d in [INCOMING_DIR, PROCESSED_DIR, ERRORS_DIR]:
         if not os.path.exists(d):
             os.makedirs(d, exist_ok=True)
