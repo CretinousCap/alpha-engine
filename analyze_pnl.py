@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Phase 4: PnL Analyzer
+Phase 4.1: PnL Analyzer (Bug Fixes)
 Summarizes the performance of LLM agents from signals.db.
 Applies realistic fees and generates leaderboards.
 """
@@ -14,20 +14,26 @@ DB_FILE = os.path.join(BASE_DIR, "signals.db")
 
 def calculate_net_pnl(row):
     gross_pct = row['pnl_pct']
-    if gross_pct is None:
+    if pd.isna(gross_pct):
         gross_pct = 0.0
         
     market = row['market'].lower() if isinstance(row['market'], str) else ''
+    outcome = row['final_outcome']
     
-    if market == 'crypto':
-        net_pct = gross_pct - 0.0008
-        hl_speculative_net_pct = gross_pct - 0.0008 # Unchanged for crypto
-    elif market == 'equities':
-        net_pct = gross_pct - 0.0010
-        hl_speculative_net_pct = gross_pct - 0.000156
+    # 1. FIX: Do not deduct fees for non-filled or missing data trades
+    if outcome in ['NOT_FILLED', 'DATA_MISSING']:
+        net_pct = 0.0
+        hl_speculative_net_pct = 0.0
     else:
-        net_pct = gross_pct
-        hl_speculative_net_pct = gross_pct
+        if market == 'crypto':
+            net_pct = gross_pct - 0.0008
+            hl_speculative_net_pct = gross_pct - 0.0008 # Unchanged for crypto
+        elif market == 'equities':
+            net_pct = gross_pct - 0.0010
+            hl_speculative_net_pct = gross_pct - 0.000156
+        else:
+            net_pct = gross_pct
+            hl_speculative_net_pct = gross_pct
         
     # Baseline position: $1000
     net_dollar = 1000 * net_pct
@@ -51,50 +57,47 @@ def main():
     # Apply fee models
     df[['net_pnl', 'hl_speculative_net_pnl']] = df.apply(calculate_net_pnl, axis=1)
     df['is_win'] = df['final_outcome'] == 'WIN'
+    df['is_executed'] = ~df['final_outcome'].isin(['NOT_FILLED', 'DATA_MISSING'])
     
-    print("\n" + "="*70)
+    print("\n" + "="*80)
     print("                 ALPHA-ENGINE PNL ANALYZER")
-    print("="*70)
+    print("="*80)
     
+    def format_group(group_cols, title):
+        print(f"\n--- {title} ---")
+        # 4. FIX: Use dropna=False to prevent silent row drops
+        grp = df.groupby(group_cols, dropna=False).agg(
+            Total_Generated=('id', 'count'),
+            Executed_Trades=('is_executed', 'sum'),
+            Wins=('is_win', 'sum'),
+            Net_PnL=('net_pnl', 'sum'),
+            HL_Spec_Net_PnL=('hl_speculative_net_pnl', 'sum')
+        ).reset_index()
+        
+        # 2. FIX: Calculate win rate based only on executed trades
+        grp['Win_Rate'] = grp.apply(
+            lambda x: f"{(x['Wins'] / x['Executed_Trades'] * 100):.1f}%" if x['Executed_Trades'] > 0 else "N/A", axis=1
+        )
+        grp['Net_PnL'] = grp['Net_PnL'].map("${:.2f}".format)
+        return grp
+
     # 1. Leaderboard by AI Model
-    print("\n--- LEADERBOARD BY AI MODEL & THINKING EFFORT ---")
-    model_group = df.groupby(['llm_model', 'thinking_effort']).agg(
-        Total_Trades=('id', 'count'),
-        Wins=('is_win', 'sum'),
-        Net_PnL=('net_pnl', 'sum'),
-        HL_Spec_Net_PnL=('hl_speculative_net_pnl', 'sum')
-    ).reset_index()
-    model_group['Win_Rate'] = (model_group['Wins'] / model_group['Total_Trades'] * 100).map("{:.1f}%".format)
-    model_group['Net_PnL'] = model_group['Net_PnL'].map("${:.2f}".format)
+    model_group = format_group(['llm_model', 'thinking_effort'], "LEADERBOARD BY AI MODEL & THINKING EFFORT")
     model_group['HL_Spec_Net_PnL'] = model_group['HL_Spec_Net_PnL'].map("${:.2f}".format)
-    model_group = model_group[['llm_model', 'thinking_effort', 'Total_Trades', 'Win_Rate', 'Net_PnL', 'HL_Spec_Net_PnL']]
+    model_group = model_group[['llm_model', 'thinking_effort', 'Total_Generated', 'Executed_Trades', 'Win_Rate', 'Net_PnL', 'HL_Spec_Net_PnL']]
     print(model_group.to_string(index=False))
     
     # 2. Leaderboard by Asset
-    print("\n--- PERFORMANCE BY ASSET ---")
-    asset_group = df.groupby(['asset']).agg(
-        Total_Trades=('id', 'count'),
-        Wins=('is_win', 'sum'),
-        Net_PnL=('net_pnl', 'sum')
-    ).reset_index()
-    asset_group['Win_Rate'] = (asset_group['Wins'] / asset_group['Total_Trades'] * 100).map("{:.1f}%".format)
-    asset_group['Net_PnL'] = asset_group['Net_PnL'].map("${:.2f}".format)
-    asset_group = asset_group[['asset', 'Total_Trades', 'Win_Rate', 'Net_PnL']]
+    asset_group = format_group(['asset'], "PERFORMANCE BY ASSET")
+    asset_group = asset_group[['asset', 'Total_Generated', 'Executed_Trades', 'Win_Rate', 'Net_PnL']]
     print(asset_group.to_string(index=False))
     
     # 3. Leaderboard by Direction
-    print("\n--- PERFORMANCE BY DIRECTION ---")
-    dir_group = df.groupby(['direction']).agg(
-        Total_Trades=('id', 'count'),
-        Wins=('is_win', 'sum'),
-        Net_PnL=('net_pnl', 'sum')
-    ).reset_index()
-    dir_group['Win_Rate'] = (dir_group['Wins'] / dir_group['Total_Trades'] * 100).map("{:.1f}%".format)
-    dir_group['Net_PnL'] = dir_group['Net_PnL'].map("${:.2f}".format)
-    dir_group = dir_group[['direction', 'Total_Trades', 'Win_Rate', 'Net_PnL']]
+    dir_group = format_group(['direction'], "PERFORMANCE BY DIRECTION")
+    dir_group = dir_group[['direction', 'Total_Generated', 'Executed_Trades', 'Win_Rate', 'Net_PnL']]
     print(dir_group.to_string(index=False))
     
-    print("\n" + "="*70 + "\n")
+    print("\n" + "="*80 + "\n")
 
 if __name__ == "__main__":
     main()
