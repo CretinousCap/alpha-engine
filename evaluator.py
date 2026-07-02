@@ -13,6 +13,7 @@ import time
 
 import ccxt
 import yfinance as yf
+import argparse
 
 # ==================== CONFIG ====================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -35,15 +36,22 @@ except Exception as e:
     logger.error(f"Failed to initialize ccxt: {e}")
     exchange = None
 
-def get_expired_open_signals(conn):
+def get_expired_open_signals(conn, target_market='all'):
     cursor = conn.cursor()
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     
-    cursor.execute('''
-        SELECT id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at 
-        FROM signals 
-        WHERE status = 'OPEN' AND expires_at < ?
-    ''', (now_utc,))
+    if target_market == 'all':
+        cursor.execute('''
+            SELECT id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at 
+            FROM signals 
+            WHERE status = 'OPEN' AND expires_at < ?
+        ''', (now_utc,))
+    else:
+        cursor.execute('''
+            SELECT id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at 
+            FROM signals 
+            WHERE status = 'OPEN' AND expires_at < ? AND market = ?
+        ''', (now_utc, target_market))
     return cursor.fetchall()
 
 def parse_iso_time(time_str):
@@ -64,7 +72,7 @@ def fetch_crypto_candles(asset, start_time_str, end_time_str):
             symbol = asset.replace("USDT", "/USDT")
             
         limit = 1000
-        ohlcv = exchange.fetch_ohlcv(symbol, timeframe='5m', since=since, limit=limit)
+        ohlcv = exchange.fetch_ohlcv(symbol, timeframe='1m', since=since, limit=limit)
         
         candles = []
         for c in ohlcv:
@@ -90,7 +98,7 @@ def fetch_equities_candles(asset, start_time_str, end_time_str):
         end_dt = parse_iso_time(end_time_str)
         
         ticker = yf.Ticker(asset)
-        df = ticker.history(interval="5m", start=start_dt.strftime("%Y-%m-%d"), end=(end_dt + datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
+        df = ticker.history(interval="1m", start=start_dt.strftime("%Y-%m-%d"), end=(end_dt + datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
         
         candles = []
         for index, row in df.iterrows():
@@ -258,14 +266,18 @@ def update_db(conn, eval_result):
     logger.info(f"Updated {sig_id}: {final_outcome} (PnL: {pnl_pct*100:.2f}%)")
 
 def main():
-    logger.info("=== Evaluator Started ===")
+    parser = argparse.ArgumentParser(description="Phase 2.5 Automated Evaluator")
+    parser.add_argument("--market", choices=["crypto", "equities", "all"], default="all", help="Target market to evaluate")
+    args = parser.parse_args()
+    
+    logger.info(f"=== Evaluator Started (Market: {args.market}) ===")
     
     if not os.path.exists(DB_FILE):
         logger.error(f"Database {DB_FILE} not found.")
         return
         
     conn = sqlite3.connect(DB_FILE)
-    signals = get_expired_open_signals(conn)
+    signals = get_expired_open_signals(conn, args.market)
     
     if not signals:
         logger.info("No expired OPEN signals found.")

@@ -42,6 +42,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS signals (
             id TEXT PRIMARY KEY,
             agent TEXT,
+            llm_model TEXT,
+            thinking_effort TEXT,
             market TEXT,
             timestamp TEXT,
             market_regime TEXT,
@@ -75,15 +77,15 @@ def insert_into_db(flattened_rows):
         
         extended_rows = []
         for row in flattened_rows:
-            # Flattened row currently has 16 items. We need 22.
+            # Flattened row currently has 18 items. We need 24.
             # Append 6 NULLs for the evaluation columns.
             extended_row = tuple(row) + (None, None, None, None, None, None)
             extended_rows.append(extended_row)
             
         cursor.executemany('''
             INSERT OR REPLACE INTO signals 
-            (id, agent, market, timestamp, market_regime, asset, direction, confidence, entry, tp_1, tp_2, sl, expires_at, expected_move, status, reasoning, exit_price, exit_time, pnl_pct, hit_tp, hit_sl, final_outcome)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, agent, llm_model, thinking_effort, market, timestamp, market_regime, asset, direction, confidence, entry, tp_1, tp_2, sl, expires_at, expected_move, status, reasoning, exit_price, exit_time, pnl_pct, hit_tp, hit_sl, final_outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', extended_rows)
         
         conn.commit()
@@ -144,6 +146,8 @@ def flatten_signal(signal_data: dict, source_file: str = "") -> list:
     """
     rows = []
     agent = signal_data.get("agent", "unknown")
+    llm_model = signal_data.get("llm_model", "unknown")
+    thinking_effort = signal_data.get("thinking_effort", "unknown")
     market = signal_data.get("market", "unknown")
     timestamp = signal_data.get("timestamp", datetime.utcnow().isoformat() + "Z")
     market_regime = signal_data.get("market_regime", "")
@@ -152,6 +156,8 @@ def flatten_signal(signal_data: dict, source_file: str = "") -> list:
         row = [
             sig.get("id", f"{agent}_{market}_{timestamp}_{sig.get('asset', 'UNKNOWN')}"),
             agent,
+            llm_model,
+            thinking_effort,
             market,
             timestamp,
             market_regime,
@@ -174,6 +180,10 @@ def flatten_signal(signal_data: dict, source_file: str = "") -> list:
 # ==================== MAIN PROCESSING ====================
 def process_incoming_files():
     """Main loop: scan incoming, parse, append to sheet, move files."""
+    if os.path.exists(DB_FILE):
+        os.remove(DB_FILE)
+        logger.info("Removed old SQLite DB to apply schema upgrade.")
+        
     for d in [INCOMING_DIR, PROCESSED_DIR, ERRORS_DIR]:
         if not os.path.exists(d):
             os.makedirs(d, exist_ok=True)
