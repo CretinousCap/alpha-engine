@@ -112,19 +112,40 @@ def fetch_equities_candles(asset, start_time_str, end_time_str):
 
 def evaluate_signal(signal, candles):
     """
-    Apply Wick Method.
+    Apply Wick Method with Fill Verification.
     signal = (id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at)
     """
     sig_id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at = signal
     
     if not candles:
-        logger.warning(f"No candles fetched for {sig_id}. Cannot evaluate.")
-        return None
+        logger.warning(f"No candles fetched for {sig_id}. Marking as DATA_MISSING.")
+        return {
+            "id": sig_id,
+            "exit_price": entry,
+            "exit_time": expires_at,
+            "hit_tp": 0,
+            "hit_sl": 0,
+            "final_outcome": "DATA_MISSING",
+            "direction": direction,
+            "entry": entry
+        }
+        
+    is_filled = False
         
     for c in candles:
         high = c["high"]
         low = c["low"]
         candle_time = c["time"]
+        
+        # Check for fill if not filled yet
+        if not is_filled:
+            if direction == "LONG" and low <= entry:
+                is_filled = True
+            elif direction == "SHORT" and high >= entry:
+                is_filled = True
+                
+            if not is_filled:
+                continue
         
         hit_tp = False
         hit_sl = False
@@ -174,6 +195,18 @@ def evaluate_signal(signal, candles):
                 "direction": direction,
                 "entry": entry
             }
+            
+    if not is_filled:
+        return {
+            "id": sig_id,
+            "exit_price": entry,
+            "exit_time": expires_at,
+            "hit_tp": 0,
+            "hit_sl": 0,
+            "final_outcome": "NOT_FILLED",
+            "direction": direction,
+            "entry": entry
+        }
             
     # EXPIRED
     final_candle = candles[-1]
