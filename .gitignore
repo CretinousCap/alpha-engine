@@ -5,3 +5,5 @@ __pycache__/
 *.log
 logs/
 signals.db
+alpha-engine-001-agy/
+signals/
