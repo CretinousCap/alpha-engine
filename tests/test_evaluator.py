@@ -98,7 +98,10 @@ class EvaluationTests(unittest.TestCase):
     def test_tp_closes_as_win(self):
         result = evaluator.evaluate_signal(
             SIGNAL,
-            [{"time": "2026-07-06T10:30:00Z", "high": 111.0, "low": 99.0, "close": 108.0}],
+            [
+                {"time": "2026-07-06T10:15:00Z", "high": 105.0, "low": 99.0, "close": 102.0},
+                {"time": "2026-07-06T10:30:00Z", "high": 111.0, "low": 101.0, "close": 108.0},
+            ],
         )
 
         self.assertEqual(result["final_outcome"], "WIN")
@@ -124,6 +127,31 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result["final_outcome"], "EXPIRED")
         self.assertEqual(result["exit_time"], SIGNAL[-1])
         self.assertEqual(result["exit_price"], 103.0)
+
+    def test_tp_before_entry_touch_does_not_create_phantom_win(self):
+        result = evaluator.evaluate_signal(
+            SIGNAL,
+            [
+                {"time": "2026-07-06T10:15:00Z", "high": 111.0, "low": 105.0, "close": 108.0},
+                {"time": "2026-07-06T10:30:00Z", "high": 104.0, "low": 99.0, "close": 102.0},
+            ],
+        )
+
+        self.assertEqual(result["final_outcome"], "EXPIRED")
+        self.assertEqual(result["hit_tp"], 0)
+
+    def test_entry_never_touched_closes_as_not_filled(self):
+        result = evaluator.evaluate_signal(
+            SIGNAL,
+            [
+                {"time": "2026-07-06T10:15:00Z", "high": 109.0, "low": 105.0, "close": 107.0},
+                {"time": "2026-07-06T10:30:00Z", "high": 108.0, "low": 103.0, "close": 104.0},
+            ],
+        )
+
+        self.assertEqual(result["final_outcome"], "NOT_FILLED")
+        self.assertEqual(result["exit_price"], SIGNAL[4])
+        self.assertEqual(result["exit_time"], SIGNAL[-1])
 
     def test_missing_market_data_still_closes_as_expired(self):
         conn = make_connection()

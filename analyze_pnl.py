@@ -11,17 +11,18 @@ import pandas as pd
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(BASE_DIR, "signals.db")
+NON_EXECUTED_OUTCOMES = {"NOT_FILLED", "DATA_MISSING"}
 
 def calculate_net_pnl(row):
     gross_pct = row['pnl_pct']
-    if pd.isna(gross_pct):
-        gross_pct = 0.0
-        
+    if pd.isna(row['exit_price']) or pd.isna(gross_pct):
+        return pd.Series([float("nan"), float("nan")])
+
     market = row['market'].lower() if isinstance(row['market'], str) else ''
     outcome = row['final_outcome']
-    
+
     # 1. FIX: Do not deduct fees for non-filled or missing data trades
-    if outcome in ['NOT_FILLED', 'DATA_MISSING']:
+    if outcome in NON_EXECUTED_OUTCOMES:
         net_pct = 0.0
         hl_speculative_net_pct = 0.0
     else:
@@ -41,6 +42,18 @@ def calculate_net_pnl(row):
     
     return pd.Series([net_dollar, hl_speculative_net_dollar])
 
+
+def add_execution_metrics(df):
+    """Mark only rows with complete exit data as executed or eligible wins."""
+    has_exit_data = df['exit_price'].notna() & df['pnl_pct'].notna()
+    is_terminal_execution = ~df['final_outcome'].isin(NON_EXECUTED_OUTCOMES)
+
+    result = df.copy()
+    result['is_executed'] = has_exit_data & is_terminal_execution
+    result['is_win'] = result['is_executed'] & (result['final_outcome'] == 'WIN')
+    return result
+
+
 def main():
     if not os.path.exists(DB_FILE):
         print(f"Database not found: {DB_FILE}")
@@ -56,8 +69,7 @@ def main():
         
     # Apply fee models
     df[['net_pnl', 'hl_speculative_net_pnl']] = df.apply(calculate_net_pnl, axis=1)
-    df['is_win'] = df['final_outcome'] == 'WIN'
-    df['is_executed'] = ~df['final_outcome'].isin(['NOT_FILLED', 'DATA_MISSING'])
+    df = add_execution_metrics(df)
     
     print("\n" + "="*80)
     print("                 ALPHA-ENGINE PNL ANALYZER")

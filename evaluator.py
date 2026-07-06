@@ -2,7 +2,7 @@
 """
 Automated evaluator for open trading positions.
 
-An OPEN position has exactly three terminal paths: TP, SL, or time expiry.
+An OPEN signal can finish at TP, SL, time expiry, or without being filled.
 """
 
 import os
@@ -177,21 +177,51 @@ def expired_result(signal, candles):
     }
 
 
+def not_filled_result(signal):
+    """Build the result for a limit order whose entry was never touched."""
+    sig_id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at = signal
+    return {
+        "id": sig_id,
+        "exit_price": entry,
+        "exit_time": expires_at,
+        "hit_tp": 0,
+        "hit_sl": 0,
+        "final_outcome": "NOT_FILLED",
+        "direction": direction,
+        "entry": entry,
+    }
+
+
 def evaluate_signal(signal, candles):
     """
-    Apply the conservative Wick Method to an already-OPEN position.
+    Apply the conservative Wick Method after verifying the limit-order fill.
 
     This function is called only after the position is due. If neither barrier
-    was touched, expiry is unconditional, including when candle data is absent.
+    was touched after entry, the filled position expires. If valid candles never
+    touch entry, the order closes as NOT_FILLED. Missing data remains EXPIRED
+    with unknown PnL because it cannot prove that entry was never touched.
     signal = (id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at)
     """
     sig_id, market, asset, direction, entry, tp_1, sl, timestamp, expires_at = signal
 
+    if not candles:
+        return expired_result(signal, candles)
+
+    is_filled = False
     try:
         for c in candles:
             high = c["high"]
             low = c["low"]
             candle_time = c["time"]
+
+            if not is_filled:
+                if direction == "LONG" and low <= entry:
+                    is_filled = True
+                elif direction == "SHORT" and high >= entry:
+                    is_filled = True
+
+                if not is_filled:
+                    continue
 
             hit_tp = False
             hit_sl = False
@@ -244,6 +274,9 @@ def evaluate_signal(signal, candles):
             exc,
         )
         return expired_result(signal, [])
+
+    if not is_filled:
+        return not_filled_result(signal)
 
     return expired_result(signal, candles)
 

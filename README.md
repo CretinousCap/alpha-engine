@@ -39,7 +39,7 @@ python3 signal_parser.py
 ```
 
 ### 3. Run the Automated Evaluator (Phase 2.5)
-The `evaluator.py` script acts as the referee. On every run it checks all `OPEN` positions against their `expires_at` timestamps. Once the current UTC time is equal to or later than `expires_at`, it fetches historical 1m candle data (via Binance for crypto or Yahoo Finance for equities) and applies the conservative "Wick Method" chronologically. The only terminal paths are TP (`WIN`), SL (`LOSS`), or time expiry (`EXPIRED`); an expired position closes even when market data is unavailable.
+The `evaluator.py` script acts as the referee. On every run it checks all `OPEN` positions against their `expires_at` timestamps. Once the current UTC time is equal to or later than `expires_at`, it fetches historical 1m candle data (via Binance for crypto or Yahoo Finance for equities) and applies the conservative "Wick Method" chronologically. Limit orders must touch their entry before TP/SL evaluation. Terminal paths are TP (`WIN`), SL (`LOSS`), time expiry (`EXPIRED`), or `NOT_FILLED`; a due position still closes when market data is unavailable, but its exit price and PnL remain unknown.
 ```bash
 # First, ensure you have the Phase 2.5 dependencies installed:
 pip install ccxt yfinance
@@ -67,7 +67,7 @@ Example Payload:
 3. Copy the **entire response** (including the `===START_SIGNAL=== ... ===END_SIGNAL===` block).
 4. Save it as a `.txt` file in the `signals/incoming/` folder.
 5. Run `signal_parser.py` to log the trades as `OPEN`.
-6. Run `evaluator.py` every minute. Positions remain `OPEN` before `expires_at`; due positions are closed as TP, SL, or `EXPIRED`.
+6. Run `evaluator.py` every minute. Positions remain `OPEN` before `expires_at`; due positions close as TP, SL, `EXPIRED`, or `NOT_FILLED`.
 
 ## Cron Job Architecture
 On `compute`, run one evaluator every minute for all markets. `flock` prevents overlapping evaluator processes if one run lasts longer than a minute:
