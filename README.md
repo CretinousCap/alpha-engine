@@ -39,7 +39,7 @@ python3 signal_parser.py
 ```
 
 ### 3. Run the Automated Evaluator (Phase 2.5)
-The `evaluator.py` script acts as the referee. It queries the local database for expired `OPEN` signals, fetches historical 1m candle data (via Binance for crypto or Yahoo Finance for equities), and grades them using the "Wick Method" (chronologically checking High/Low against TP/SL).
+The `evaluator.py` script acts as the referee. On every run it checks all `OPEN` positions against their `expires_at` timestamps. Once the current UTC time is equal to or later than `expires_at`, it fetches historical 1m candle data (via Binance for crypto or Yahoo Finance for equities) and applies the conservative "Wick Method" chronologically. Limit orders must touch their entry before TP/SL evaluation. Terminal paths are TP (`WIN`), SL (`LOSS`), time expiry (`EXPIRED`), or `NOT_FILLED`; a due position still closes when market data is unavailable, but its exit price and PnL remain unknown.
 ```bash
 # First, ensure you have the Phase 2.5 dependencies installed:
 pip install ccxt yfinance
@@ -67,14 +67,16 @@ Example Payload:
 3. Copy the **entire response** (including the `===START_SIGNAL=== ... ===END_SIGNAL===` block).
 4. Save it as a `.txt` file in the `signals/incoming/` folder.
 5. Run `signal_parser.py` to log the trades as `OPEN`.
-6. Once the signals expire based on their `"expires_at"` timestamp, run `evaluator.py` to fetch the tape and grade the final PnL and Outcomes.
+6. Run `evaluator.py` every minute. Positions remain `OPEN` before `expires_at`; due positions close as TP, SL, `EXPIRED`, or `NOT_FILLED`.
 
 ## Cron Job Architecture
-For an automated server (e.g., Ubuntu), we split the runs:
-- **Crypto Cron**: Runs every hour, 24/7.
-  `0 * * * * cd /path/to/signal-eval && python3 evaluator.py --market crypto`
-- **Equities Cron**: Runs hourly, but ONLY Monday-Friday, overlapping with US market hours and extending slightly past them to capture expirations.
-  `0 14-22 * * 1-5 cd /path/to/signal-eval && python3 evaluator.py --market equities`
+On `compute`, run one evaluator every minute for all markets. `flock` prevents overlapping evaluator processes if one run lasts longer than a minute:
+
+```cron
+* * * * * /usr/bin/flock -n /tmp/alpha-engine-evaluator.lock /home/galaxy/alpha-engine/venv/bin/python3 /home/galaxy/alpha-engine/evaluator.py --market all >> /home/galaxy/alpha-engine/evaluator-cron.log 2>&1
+```
+
+This iteration intentionally has no trailing-stop or partial take-profit behavior.
 
 ## Lookahead Bias
 **WARNING:** All evaluations must be strict forward-testing. Backdating signals past 7 days will fail due to Yahoo Finance 1m API limits and introduces LLM data contamination into your backtests!
