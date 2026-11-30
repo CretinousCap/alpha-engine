@@ -1,0 +1,1 @@
+{"args":{"symbols":"STX,SOXX,QQQ","start":"2026-11-30T14:30:00Z","end":"2026-11-30T18:02:00.000Z","timeframe":"1Min","limit":5000,"feed":"sip"},"data":{"error":{"message":"Market data API error","http_status":403,"detail":{"message":"subscription does not permit querying recent SIP data"}}}}

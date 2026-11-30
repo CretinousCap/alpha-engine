@@ -1,0 +1,1 @@
+{"tool":"run_pine_indicator","args":{"symbol":"NASDAQ:STX","timeframe":"30s","code":"//@version=6\nindicator(\"interval probe\")\nplot(close)","return_bars":2},"response":{"error":"invalid_argument: unknown interval \"30s\"; use 1m 5m 15m 30m 1h 4h 1D 1W 1M","success":false}}
