@@ -1,0 +1,1 @@
+{"id":"phase1-oct20-cost-sensitivity","status":"exploratory","evidence":"literature/cost-sensitivity.jsonl","inputs":"midday/day2/registry.jsonl","commit":"324cd2a","limitations":"identical original fills and risk veto, slippage retained, excluded exchange regulatory and borrow fees"}
