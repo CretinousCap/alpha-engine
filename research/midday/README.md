@@ -1,0 +1,51 @@
+# Midday momentum Phase 1
+
+Decision: no promotion. These are exploratory independent accounts and a connectivity pilot. Two adjacent sessions cannot estimate out-of-sample expectancy.
+
+## Provenance and reproduction
+
+Host becky, worktree /home/becky/pcc/dev/trading/alpha-engine-midday, branch research/midday-momentum. Starting commit 64e19e6. Original retrieved Pine v6 text (including CRLF) is rme-v1.pine, SHA256 1c8d62699a5eb2732d7c63bb99e24b5d1b8dadd233aa5b924bd8aaa2d61ac395. Source ID USER;9e8a79242c604351b3633f7e68dc862a version 1.0. No saved script update. All results in EUR unless labelled otherwise.
+
+The initial 15-call acceptance evidence, tool inventory, settings and reports are in acceptance.json. Validation, 1m chart and Deep runs, separate sides, recent trades and footprint totals succeeded. Four requested US listings exposed streaming mode with null delay and quote timestamps. Exchange entitlement remained unknown. The account-scoped RME search found the strategy only.
+
+Phase 1 used 20 TradingView calls including four concurrency rejections. Requests and responses are cached individually. Reuse these files. All five direct interval probes (30s, 15s, 5s, 1T, 10T) rejected by the indicator runner. Footprint code compiled and returned columnar plot history for 300 bars, including POC, delta and consecutive imbalance counts calculated from individual rows. The runner returned latest history; historical date paging was not established.
+
+Matched NVDA runs (nv-base, nv-fee, nv-slip) on October 19–23 produced 27 / 46 / 46 trades. Removing commission reduced the fee line from EUR 804.55 to zero. Removing 10 ticks of slippage improved the first matched long entry and exit by USD 0.10 each. Default, zero-fee and zero-slippage net results were -1631.91, -1338.92 and -604.88. Vetoes change subsequent trades, so differences include selection effects.
+
+Use returned report ranges. October 23 date-only ended October 22. Even an explicit October 20 20:00Z STX end returned October 19 as its last session. NVDA full range returned all 27 trades, while restarting at October 21 produced zero despite full-run trades on those same dates. Shorter windows can return complete local reports but break warmup/state. They cannot reliably recover the original trade ledger. The STX chart report returned 122 of 1280 trades with 200 requested.
+
+## Baseline audit
+
+Stock/sector thresholds mirror signs, as do market and relative filters, stops, targets and EMA exits. Short availability and borrow are absent. A fresh regime requires exactly the confirmation count. A regime first reached while blocked is missed until it resets. With freshness off, re-entry can recur after 60 seconds subject to flat state, the closed-trade bar veto and the daily realised threshold. Signals on confirmed closes execute at the next available tick. The default 3-bar EMA and two adverse closes introduce lag. Peak tracking starts on the first observed position bar, resets when flat and uses the maximum side-adjusted fast EMA. Retention requires peak above 1 bp and a strict drop below the fraction for two bars. The 15-second minimum hold is quantised on 1m bars.
+
+New York close-time entry gate [09:45,15:42), flatten signal at 15:44, 15-minute timeout. Likely half-days use a heuristic, not a calendar. Unexpected last regular bars allow immediate same-close liquidation. Overnight gaps are excluded from return inputs but EMA state can persist. Same-timeframe benchmark requests use gaps_on and lookahead_off. Missing entry dependencies block entries. Brackets still rely on broker-emulator intrabar ordering, without Bar Magnifier.
+
+Shares are floored against fixed EUR 250 stop exposure and EUR 50k signal-price notional using strategy.convert_to_account, point value and minimum tick. Stop ticks round up and target ticks round nearest from signal close. Brackets are relative to the fill. Gap/slip, FX, fees and margin can exceed planned risk. No scaling with equity, no pyramiding. Daily veto uses realised strategy net profit relative to prior day close, blocks at or below -750 EUR, and does not liquidate open risk. Costs are 0.03% per fill and ten ticks on market and stop executions. Default margin requirement 100% can trigger emulator liquidations after drawdown.
+
+STX default 1m chart (July 6–November 30) lost EUR 50,815.24 including EUR 37,898.48 fees. Before commission with fill slippage included it lost EUR 12,916.76. Original chart timeframe, overrides, and report unknown. This is a comparable failure only.
+
+## Independent experiments
+
+Read results.md for the full cost and side tables. Cases A–E use the source's stock-only, sector, sector+market, full and relative entry gates. F adds adverse sector as an exit to A. G adds peak decay to A. G independently tracks stock, sector and relative directional peaks at 20/30/50/70/90%. All retain stock adverse, bracket, timeout and session exits. Signed ER exit uses signed ten-bar displacement divided by total absolute close changes. Zero path has no signal.
+
+Inputs sip-*.json and oct20-*.json are raw Alpaca SIP 1Min bars for every requested symbol and five benchmarks, October 19/20 13:30–19:59Z, 390 timestamp-aligned bars per series per session, terminal pagination on both. Both days were chosen for accessibility, October 20 after the initial pilot. No holdout. Account and daily EMA warmup restart per session. USD/EUR fixed scenario 1.12368 from prior completed daily FX bar (fx.json), including November sensitivity. No historical per-trade FX parity claim. Bracket stop wins same-bar collisions, gaps use adverse open, 10 cents per market/stop share and 3 bp per fill. Liquidity, margin, borrow, halts, fees beyond percentage, FX changes and actual fills are unmodelled. Fixed accounts cannot be added into one portfolio equity curve.
+
+Gross includes estimated slippage. Each zero-cost comparison reruns selection and daily veto. Per-trade records include side, fill prices, reasons, elapsed bars, excursions, return, giveback, estimated slippage, fees and net. On intrabar bracket exits, MFE/MAE use only open and fill on the exit bar because the sequence is unknown. On complete held bars, high/low are indicative attainable extremes. These are price excursions, not executable liquidation values. TradingView separately supplies broker-emulator run_up and drawdown. Stock-only mean MFE EUR 115 versus mean gross giveback EUR 139. This suggests imperfect capture, while tighter exits and alignment failed to achieve net profits. It cannot isolate entry quality from the exit policy.
+
+To reproduce the first matrix use replay.py from commit 6a80a40 with a new output directory. Second run: python3 research/midday/replay.py /tmp/new-midday-oct20 oct20. Registries record base HEAD at invocation and SHA256 of executed code. The first run preceded its code commit. The whole initial implementation and results are in 6a80a40. Second replay code is at cb07283. Source data checksums are recorded in inputs.sha256.
+
+## Footprint and SIP sequence evidence
+
+TradingView Pine footprint classifies lower-interval volume by candle direction. A flat candle uses change from previous close, then inherits the previous direction on a tie. Older footprints may use coarser intrabars as finer history runs out. POC is the highest-volume row. Diagonal imbalances compare opposite volume at adjacent prices. Pine uses aggregated classification even when a chart offers alternative tick-based classification. See [TradingView methodology](https://www.tradingview.com/support/solutions/43000726164-volume-footprint-charts-a-complete-guide/).
+
+Footprint plots were joined by exact minute timestamp to November 30 SIP STX, QQQ and SOXX from 14:30–16:59Z; an attempted later SIP end returned 403. The end-of-sample exit is artificial. Experimental adverse signals fp0–fp7 are delta/volume, five-bar delta sum, five-bar CVD endpoint slope, opposite close-change vs delta, ineffective buying, ineffective selling, POC change and net direction of stacks of at least three rows. Ineffective pressure requires absolute normalised delta >=0.25 and signed body/range below one quarter of pressure magnitude in its direction. Rolling sum and CVD endpoint slope have identical signs by construction. The Pine feature probe compiled. The generated full strategy research-exits.pine was not compiled within the call budget. Its inputs permit individual or combined exits. Python consumes the Pine footprint outputs directly to preserve classification. Independent footprint reconstruction from SIP remains unverified.
+
+ClosingBell v1 sibling research protocols, pilot status and event simulator document historical as-of NBBO, size caps and quote conditions. Its archived SPY Closing15 pilot is a different ticker/session. Compute alpha-engine has a four-name Yahoo 1m cache. The existing alpha-engine wick evaluator and fixed-notional P&L analyzer use different fills and fees. Neither establishes SIP execution parity.
+
+One minute of raw October 19 STX SIP trades/quotes from 15:00Z passed terminal pagination. python3 research/midday/tick_probe.py returns 259 prints, 354 quotes, 68 qualifying prints and 68 as-of matches. Mean observed matched spread USD 0.751. seconds_probe.py uses actual eligible transactions, a 600ms decision-to-arrival delay, quote age <=250ms and 10% displayed size. Five sequence experiments distinguish incomplete positions and realised P&L. Use seconds-v2-registry.jsonl; the first engineering pass allowed a new decision before a prior arrival. These cold-start one-minute checks test sampling and execution mechanics only. They omit full bracket logic, equity portfolio constraints and confirmed short locates.
+
+## Decision and remaining evidence
+
+All seven baseline models lost after costs. Treat the two sessions and single footprint morning as discovery only. Freeze an independent period and obtain authentic multi-session SIP trades/quotes and short eligibility before making a strategy decision. No empirical case yet for using footprint as an entry gate.
+
+Tests: python3 -m pytest -q research/midday/test_retention.py (2 pass); ../alpha-engine/venv/bin/python -m unittest discover -s tests (12 pass). System python3 -m pytest -q cannot collect the existing evaluator suite because yfinance is absent there. No dependencies installed.
