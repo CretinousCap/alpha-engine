@@ -114,6 +114,11 @@ def replay(sym, data, model, feature, fraction, footprint, slip=SLIP, fee=FEE):
                 exit_reason = "sector adverse"
             elif feature in ("stock","sector","relative") and decay>=2:
                 exit_reason = "peak "+feature
+            elif feature=="signed_er" and i>=10:
+                closes = [b["c"] for b in bars[i-10:i+1]]
+                path = sum(abs(a-b) for a,b in zip(closes,closes[1:]))
+                if path and d*(closes[-1]-closes[0])/path < 0:
+                    exit_reason = "signed ER adverse"
             elif feature.startswith("fp"):
                 v = footprint[epoch[i]][int(feature[2:])]
                 if v is not None and d*v<0:
@@ -131,9 +136,11 @@ def replay(sym, data, model, feature, fraction, footprint, slip=SLIP, fee=FEE):
 
 def main():
     out = Path(sys.argv[1])
+    prefix = sys.argv[2] if len(sys.argv)>2 else "sip"
     out.mkdir()
-    data = {s:read("sip-"+s+".json") for s in set(UNIVERSE+["QQQ","SOXX","XLK","XLY","XLC"])}
+    data = {s:read(prefix+"-"+s+".json") for s in set(UNIVERSE+["QQQ","SOXX","XLK","XLY","XLC"])}
     cases = [(m,"none",0.3) for m in "ABCDEF"]
+    cases += [("A","signed_er",.3)]
     cases += [("G",f,p/100) for f in ("stock","sector","relative") for p in (20,30,50,70,90)]
     plots = read("plots-retry.json")["response"]["values"]
     fp = {}
@@ -146,7 +153,7 @@ def main():
     digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     commit = subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
     with (out/"registry.jsonl").open("x") as registry:
-        for sample,symbols,settings in [(data,UNIVERSE,cases),(nov,["STX"],[("A","none",.3)]+[("A","fp"+str(i),.3) for i in range(8)])]:
+        for sample,symbols,settings in [(data,UNIVERSE,cases)]:
             for sym in symbols:
                 for model,feature,p in settings:
                     for slip,fee in [(0,0),(SLIP,FEE)]:

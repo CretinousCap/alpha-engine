@@ -1,0 +1,297 @@
+//@version=6
+strategy("Midday research exits", shorttitle="RME Strategy v1", overlay=false, initial_capital=100000, currency=currency.EUR, pyramiding=0, commission_type=strategy.commission.percent, commission_value=0.03, slippage=10, margin_long=100, margin_short=100, calc_on_every_tick=false, calc_on_order_fills=false, process_orders_on_close=false)
+
+// Standalone research strategy for time-based US equity charts.
+// Market orders are submitted at confirmed bar close for next available fill.
+// Protective brackets use tick distances from actual entry fill.
+
+string gm = "1. Momentum and benchmarks"
+bool autoBenchmark = input.bool(true, "Automatic sector benchmark", group=gm)
+string manualSector = input.symbol("NASDAQ:SOXX", "Manual sector", group=gm)
+bool autoMarket = input.bool(false, "Use SPY for non-tech sectors", group=gm)
+string manualMarket = input.symbol("NASDAQ:QQQ", "Market benchmark", group=gm)
+int fastLen = input.int(3, "Fast returns EMA (bars)", minval=1, group=gm)
+int slowLen = input.int(12, "Slow returns EMA (bars)", minval=2, group=gm)
+float deadband = input.float(1.0, "Momentum threshold (bps/bar)", minval=0, step=0.25, group=gm)
+
+string ge = "2. Entry experiments"
+string entryMode = input.string("Full RME", "Entry model", options=["Stock only", "Stock + sector", "Stock + sector + market", "Full RME", "Stock + relative"], group=ge)
+string direction = input.string("Both", "Direction", options=["Both", "Long only", "Short only"], group=ge)
+int confirmBars = input.int(1, "Consecutive qualifying bars", minval=1, maxval=20, group=ge)
+bool requireAcceleration = input.bool(false, "Require fast EMA beyond slow EMA", group=ge)
+bool freshOnly = input.bool(true, "Only enter on fresh qualifying regime", group=ge)
+
+string gx = "3. Exit experiments"
+bool useStockExit = input.bool(true, "Stock EMA crosses against zero", group=gx)
+bool useSectorExit = input.bool(false, "Sector EMA adverse", group=gx)
+bool useMarketExit = input.bool(false, "Market EMA adverse", group=gx)
+bool useRelativeExit = input.bool(false, "Relative EMA adverse", group=gx)
+bool useDecay = input.bool(false, "Stock EMA peak decay", group=gx)
+float decayRetained = input.float(30, "Peak momentum retained (%)", minval=1, maxval=100, group=gx) / 100
+int exitConfirm = input.int(2, "Consecutive adverse bars", minval=1, maxval=20, group=gx)
+float adverseBps = input.float(0.0, "Adverse threshold (bps/bar)", minval=0, step=0.25, group=gx)
+int minHoldSeconds = input.int(15, "Minimum hold before momentum exits (sec)", minval=0, group=gx)
+int maxHoldMinutes = input.int(15, "Maximum holding time (min)", minval=1, group=gx)
+int cooldownSeconds = input.int(60, "Cooldown after closing (sec)", minval=0, group=gx)
+
+string gr = "4. Risk and bracket"
+float riskEur = input.float(250, "Gross stop risk (EUR)", minval=1, group=gr)
+float capEur = input.float(50000, "Signal-price notional cap (EUR)", minval=1, group=gr)
+float slPct = input.float(0.5, "Stop distance (%)", minval=0.01, step=0.05, group=gr) / 100
+bool useTP = input.bool(true, "Use take profit", group=gr)
+float tpPct = input.float(2.0, "Target distance (%)", minval=0.01, step=0.1, group=gr) / 100
+float maxDailyLoss = input.float(750, "Daily realised loss veto (EUR; 0=off)", minval=0, group=gr)
+
+string gt = "5. Test window (New York time)"
+int fromHour = input.int(9, "Entry start hour", minval=0, maxval=23, group=gt)
+int fromMinute = input.int(45, "Entry start minute", minval=0, maxval=59, group=gt)
+int untilHour = input.int(15, "Last entry cutoff hour", minval=0, maxval=23, group=gt)
+int untilMinute = input.int(42, "Last entry cutoff minute", minval=0, maxval=59, group=gt)
+int flatHour = input.int(15, "Flatten hour", minval=0, maxval=23, group=gt)
+int flatMinute = input.int(44, "Flatten minute", minval=0, maxval=59, group=gt)
+bool skipLikelyHalfDays = input.bool(true, "Skip common US early-close dates", group=gt)
+int dateStart = input.time(timestamp("01 Jan 2020 00:00 +0000"), "Backtest start", group=gt)
+int dateEnd = input.time(timestamp("01 Jan 2035 00:00 +0000"), "Backtest end (exclusive)", group=gt)
+
+string mappedSector = switch syminfo.ticker
+    "NVDA" => "NASDAQ:SOXX"
+    "AMD" => "NASDAQ:SOXX"
+    "AVGO" => "NASDAQ:SOXX"
+    "MRVL" => "NASDAQ:SOXX"
+    "MU" => "NASDAQ:SOXX"
+    "STX" => "NASDAQ:SOXX"
+    "WDC" => "NASDAQ:SOXX"
+    "SNDK" => "NASDAQ:SOXX"
+    "INTC" => "NASDAQ:SOXX"
+    "MCHP" => "NASDAQ:SOXX"
+    "LRCX" => "NASDAQ:SOXX"
+    "AMAT" => "NASDAQ:SOXX"
+    "KLAC" => "NASDAQ:SOXX"
+    "SMCI" => "NASDAQ:SOXX"
+    "MSFT" => "AMEX:XLK"
+    "AAPL" => "AMEX:XLK"
+    "GOOG" => "AMEX:XLC"
+    "GOOGL" => "AMEX:XLC"
+    "META" => "AMEX:XLC"
+    "NFLX" => "AMEX:XLC"
+    "AMZN" => "AMEX:XLY"
+    "TSLA" => "AMEX:XLY"
+    "CRM" => "AMEX:IGV"
+    "NOW" => "AMEX:IGV"
+    "TEAM" => "AMEX:IGV"
+    "CRWD" => "AMEX:IGV"
+    "JPM" => "AMEX:XLF"
+    "BAC" => "AMEX:XLF"
+    "GS" => "AMEX:XLF"
+    "XOM" => "AMEX:XLE"
+    "CVX" => "AMEX:XLE"
+    "LLY" => "AMEX:XLV"
+    "UNH" => "AMEX:XLV"
+    "CAT" => "AMEX:XLI"
+    "GE" => "AMEX:XLI"
+    "FSLR" => "AMEX:TAN"
+    => "NASDAQ:QQQ"
+string sector = autoBenchmark ? mappedSector : manualSector
+bool nonTech = sector == "AMEX:XLF" or sector == "AMEX:XLE" or sector == "AMEX:XLV" or sector == "AMEX:XLI"
+string market = autoMarket and nonTech ? "AMEX:SPY" : manualMarket
+
+f_momentum() =>
+    bool contiguous = not na(time[1]) and time - time[1] <= timeframe.in_seconds() * 1500
+    float r = contiguous and close > 0 and close[1] > 0 ? 10000 * math.log(close / close[1]) : na
+    [ta.ema(r, fastLen), ta.ema(r, slowLen)]
+
+[stockFast, stockSlow] = f_momentum()
+[sectorFast, sectorSlow] = request.security(sector, timeframe.period, f_momentum(), gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[marketFast, marketSlow] = request.security(market, timeframe.period, f_momentum(), gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+float relative = stockFast - sectorFast
+bool validStock = not na(stockFast) and not na(stockSlow)
+bool validSector = not na(sectorFast)
+bool validMarket = not na(marketFast)
+bool sectorNeeded = entryMode != "Stock only"
+bool marketNeeded = entryMode == "Full RME" or entryMode == "Stock + sector + market"
+bool validEntry = validStock and (not sectorNeeded or validSector) and (not marketNeeded or validMarket)
+
+bool stockBull = stockFast > deadband
+bool stockBear = stockFast < -deadband
+bool sectorBull = sectorFast > deadband
+bool sectorBear = sectorFast < -deadband
+bool relativeBull = relative > 0
+bool relativeBear = relative < 0
+bool marketBull = marketFast > 0
+bool marketBear = marketFast < 0
+bool bullFilter = switch entryMode
+    "Stock only" => true
+    "Stock + sector" => sectorBull
+    "Stock + sector + market" => sectorBull and marketBull
+    "Stock + relative" => relativeBull
+    => sectorBull and marketBull and relativeBull
+bool bearFilter = switch entryMode
+    "Stock only" => true
+    "Stock + sector" => sectorBear
+    "Stock + sector + market" => sectorBear and marketBear
+    "Stock + relative" => relativeBear
+    => sectorBear and marketBear and relativeBear
+bool bull = validEntry and stockBull and bullFilter and (not requireAcceleration or stockFast > stockSlow)
+bool bear = validEntry and stockBear and bearFilter and (not requireAcceleration or stockFast < stockSlow)
+
+// Use exchange-local clock, not machine or Dublin time.
+string tz = "America/New_York"
+int mins = hour(time_close, tz) * 60 + minute(time_close, tz)
+int startM = fromHour * 60 + fromMinute
+int endM = untilHour * 60 + untilMinute
+int flatM = flatHour * 60 + flatMinute
+int d = dayofmonth(time, tz)
+int m = month(time, tz)
+int dow = dayofweek(time, tz)
+bool likelyHalfDay = (m == 11 and dow == dayofweek.friday and d >= 23 and d <= 29) or (m == 7 and d == 3) or (m == 12 and d == 24)
+bool dateOK = time >= dateStart and time < dateEnd
+bool regular = not na(time(timeframe.period, "0930-1600:23456", tz))
+bool tradeWindow = regular and mins >= startM and mins < endM and dateOK and (not skipLikelyHalfDays or not likelyHalfDay)
+bool timeOK = timeframe.isintraday and timeframe.in_seconds() <= 300 and not na(time_close)
+
+var int bullRun = 0
+var int bearRun = 0
+bullRun := tradeWindow and bull ? bullRun + 1 : 0
+bearRun := tradeWindow and bear ? bearRun + 1 : 0
+bool longSignal = freshOnly ? bullRun == confirmBars : bullRun >= confirmBars
+bool shortSignal = freshOnly ? bearRun == confirmBars : bearRun >= confirmBars
+
+// No compounding: risk and signal-price notional are fixed EUR inputs.
+int lossTicks = math.max(1, int(math.ceil(close * slPct / syminfo.mintick)))
+int profitTicks = math.max(1, int(math.round(close * tpPct / syminfo.mintick)))
+float riskPerShare = strategy.convert_to_account(lossTicks * syminfo.mintick * syminfo.pointvalue)
+float valuePerShare = strategy.convert_to_account(close * syminfo.pointvalue)
+float qty = not na(riskPerShare) and riskPerShare > 0 and not na(valuePerShare) and valuePerShare > 0 ? math.floor(math.min(riskEur / riskPerShare, capEur / valuePerShare)) : 0
+
+int dayKey = year(time, tz) * 10000 + m * 100 + d
+var float startProfit = 0.0
+if barstate.isfirst or dayKey != dayKey[1]
+    startProfit := nz(strategy.netprofit[1], 0)
+float dailyRealised = strategy.netprofit - startProfit
+bool dailyOK = maxDailyLoss == 0 or dailyRealised > -maxDailyLoss
+var int lastExitTime = na
+bool justClosed = ta.change(strategy.closedtrades) > 0
+if justClosed
+    lastExitTime := strategy.closedtrades.exit_time(strategy.closedtrades - 1)
+bool cooled = na(lastExitTime) or time_close - lastExitTime >= cooldownSeconds * 1000
+bool canEnter = barstate.isconfirmed and timeOK and tradeWindow and dailyOK and cooled and not justClosed and strategy.position_size == 0 and qty >= 1
+
+if canEnter and longSignal and direction != "Short only"
+    strategy.entry("L", strategy.long, qty=qty)
+    strategy.exit("L bracket", "L", loss=lossTicks, profit=useTP ? profitTicks : na)
+else if canEnter and shortSignal and direction != "Long only"
+    strategy.entry("S", strategy.short, qty=qty)
+    strategy.exit("S bracket", "S", loss=lossTicks, profit=useTP ? profitTicks : na)
+
+// Peak directional return EMA since entry; no absolute-price lookahead.
+int posDir = strategy.position_size > 0 ? 1 : strategy.position_size < 0 ? -1 : 0
+decaySource=input.string("stock","Retention source",options=["stock","sector","relative"])
+decayValue=decaySource=="stock"?stockFast:decaySource=="sector"?sectorFast:relative
+var float peak = na
+var int stockBadRun = 0
+var int sectorBadRun = 0
+var int marketBadRun = 0
+var int relativeBadRun = 0
+var int decayBadRun = 0
+bool newPosition = posDir != 0 and nz(posDir[1]) != posDir
+if posDir == 0
+    peak := na
+else if newPosition
+    peak := math.max(0, posDir * nz(decayValue))
+else
+    peak := math.max(nz(peak, 0), posDir * nz(decayValue))
+
+bool stockBad = posDir != 0 and validStock and posDir * stockFast <= -adverseBps
+bool sectorBad = posDir != 0 and validSector and posDir * sectorFast <= -adverseBps
+bool marketBad = posDir != 0 and validMarket and posDir * marketFast <= -adverseBps
+bool relativeBad = posDir != 0 and validStock and validSector and posDir * relative <= -adverseBps
+bool decayBad = posDir != 0 and not na(decayValue) and peak > deadband and posDir * decayValue < peak * decayRetained
+stockBadRun := stockBad ? (newPosition ? 1 : stockBadRun + 1) : 0
+sectorBadRun := sectorBad ? (newPosition ? 1 : sectorBadRun + 1) : 0
+marketBadRun := marketBad ? (newPosition ? 1 : marketBadRun + 1) : 0
+relativeBadRun := relativeBad ? (newPosition ? 1 : relativeBadRun + 1) : 0
+decayBadRun := decayBad ? (newPosition ? 1 : decayBadRun + 1) : 0
+
+int heldMs = strategy.opentrades > 0 ? time_close - strategy.opentrades.entry_time(0) : 0
+bool sessionExit = not regular or mins >= flatM or not dateOK or session.islastbar_regular
+bool timedExit = heldMs >= maxHoldMinutes * 60000
+bool allowMomentumExit = heldMs >= minHoldSeconds * 1000
+f=request.footprint(10,70,300)
+float delta=na
+float vol=na
+float poc=na
+int buy=na
+int sell=na
+if not na(f)
+    delta:=f.delta()
+    vol:=f.total_volume()
+    poc:=math.avg(f.poc().up_price(), f.poc().down_price())
+    buy:=0
+    sell:=0
+    int b=0
+    int s=0
+    for row in f.rows()
+        b:=row.has_buy_imbalance()?b+1:0
+        s:=row.has_sell_imbalance()?s+1:0
+        buy:=math.max(buy,b)
+        sell:=math.max(sell,s)
+float nd=vol>0?delta/vol:na
+float displacement=high>low?(close-open)/(high-low):na
+bool ready=not session.isfirstbar_regular and not na(nd) and not na(displacement)
+useFeature0=input.bool(false,"Normalised delta exit")
+feature0=nd
+useFeature1=input.bool(false,"Rolling delta exit")
+feature1=math.sum(delta,5)
+useFeature2=input.bool(false,"CVD slope exit")
+feature2=math.sum(delta,5)/5
+useFeature3=input.bool(false,"Divergence exit")
+feature3=ready and (close-close[1])*nd<0 ? nd : na
+useFeature4=input.bool(false,"Ineffective buying exit")
+feature4=ready and nd>=0.25 and displacement<0.25*nd ? -1 : 0
+useFeature5=input.bool(false,"Ineffective selling exit")
+feature5=ready and nd<=-0.25 and displacement>0.25*nd ? 1 : 0
+useFeature6=input.bool(false,"POC migration exit")
+feature6=poc-poc[1]
+useFeature7=input.bool(false,"Stacked imbalances exit")
+feature7=(buy>=3 ? 1 : 0)-(sell>=3 ? 1 : 0)
+useFeature8=input.bool(false,"Signed ER exit")
+feature8=(close-close[10])/math.sum(math.abs(ta.change(close)),10)
+bool experimentalExit = (useFeature0 and posDir * feature0 < 0) or (useFeature1 and posDir * feature1 < 0) or (useFeature2 and posDir * feature2 < 0) or (useFeature3 and posDir * feature3 < 0) or (useFeature4 and posDir * feature4 < 0) or (useFeature5 and posDir * feature5 < 0) or (useFeature6 and posDir * feature6 < 0) or (useFeature7 and posDir * feature7 < 0) or (useFeature8 and posDir * feature8 < 0)
+string reason = sessionExit ? "Session end" : timedExit ? "Time limit" : not allowMomentumExit ? "" : useStockExit and stockBadRun >= exitConfirm ? "Stock adverse" : useSectorExit and sectorBadRun >= exitConfirm ? "Sector adverse" : useMarketExit and marketBadRun >= exitConfirm ? "Market adverse" : useRelativeExit and relativeBadRun >= exitConfirm ? "Relative adverse" : useDecay and decayBadRun >= exitConfirm ? "Peak decay" : experimentalExit ? "Experimental pressure" : ""
+if barstate.isconfirmed and posDir != 0 and reason != ""
+    // Normally next-bar execution. Last regular bar is an emergency fallback
+    // for an unexpected early close; same-close fill can be optimistic.
+    if posDir == 1
+        strategy.close("L", comment=reason, immediately=session.islastbar_regular)
+    else
+        strategy.close("S", comment=reason, immediately=session.islastbar_regular)
+
+// Same visual conventions as RME indicator.
+hline(0, "Zero", color=color.gray)
+hline(deadband, "Upper threshold", color=color.new(color.gray, 70))
+hline(-deadband, "Lower threshold", color=color.new(color.gray, 70))
+plot(stockFast, "Stock fast EMA", color=color.blue, linewidth=2)
+plot(stockSlow, "Stock slow EMA", color=color.new(color.blue, 65))
+plot(sectorFast, "Sector EMA", color=color.orange, linewidth=2)
+plot(marketFast, "Market EMA", color=color.purple)
+plot(relative, "Relative momentum", style=plot.style_histogram, color=relative >= 0 ? color.new(color.green, 25) : color.new(color.red, 25))
+bgcolor(bull ? color.new(color.green, 90) : bear ? color.new(color.red, 90) : na)
+plotshape(canEnter and longSignal and direction != "Short only", "Long signal", shape.triangleup, location.bottom, color.green, size=size.tiny)
+plotshape(canEnter and shortSignal and direction != "Long only", "Short signal", shape.triangledown, location.top, color.red, size=size.tiny)
+plot(dailyRealised, "Daily realised EUR", display=display.data_window)
+plot(qty, "Indicative shares", display=display.data_window)
+
+var table panel = table.new(position.top_right, 2, 6)
+if barstate.islast
+    table.cell(panel, 0, 0, "Sector")
+    table.cell(panel, 1, 0, sector)
+    table.cell(panel, 0, 1, "Market")
+    table.cell(panel, 1, 1, market)
+    table.cell(panel, 0, 2, "Regime")
+    table.cell(panel, 1, 2, not validEntry ? "NO DATA" : bull ? "BULL" : bear ? "BEAR" : "MIXED")
+    table.cell(panel, 0, 3, "Window")
+    table.cell(panel, 1, 3, not timeOK ? "USE TIME CHART <=5m" : tradeWindow ? "OPEN" : "CLOSED")
+    table.cell(panel, 0, 4, "Shares (signal)")
+    table.cell(panel, 1, 4, str.tostring(qty, "#"))
+    table.cell(panel, 0, 5, "Daily net EUR")
+    table.cell(panel, 1, 5, str.tostring(dailyRealised, "#.00"))
