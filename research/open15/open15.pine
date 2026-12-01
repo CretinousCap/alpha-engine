@@ -1,0 +1,43 @@
+//@version=6
+strategy("Open15 Adaptive Order Flow v0.2 (discovery)", overlay=true, currency=currency.USD,
+     initial_capital=100000, pyramiding=0, commission_type=strategy.commission.cash_per_contract,
+     commission_value=0.005, slippage=1, margin_long=100, margin_short=100)
+bool requireFlow = input.bool(true, "Require opening footprint agreement")
+if timeframe.period != "1" or syminfo.currency != "USD" or syminfo.pointvalue != 1 or syminfo.timezone != "America/New_York" or not chart.is_standard
+    runtime.error("Use a standard 1-minute US Eastern USD share chart")
+int minuteET = hour * 60 + minute
+footprint fp = request.footprint(10, 70, 300)
+float vol = not na(fp) ? fp.total_volume() : na
+float delta = not na(fp) ? fp.delta() : na
+var float first = na
+var float top = na
+var float bottom = na
+var float signedVolume = na
+var float total = na
+var int count = 0
+var int start = na
+if session.ismarket and minuteET == 570
+    start := time
+    count := 0
+    first := open
+    top := high
+    bottom := low
+    total := 0
+    signedVolume := 0
+if session.ismarket and minuteET >= 570 and minuteET < 585 and time == start + count * 60000 and vol > 0 and not na(delta) and math.abs(delta) <= vol
+    top := math.max(top, high)
+    bottom := math.min(bottom, low)
+    total += vol
+    signedVolume += delta
+    count += 1
+if barstate.isconfirmed and minuteET == 584 and count == 15 and time == start + 14 * 60000 and strategy.position_size == 0
+    int side = int(math.sign(close - first))
+    int ticks = int(math.ceil(math.round((top - bottom) / (2 * syminfo.mintick), 8)))
+    // Reserve both minimums, variable commissions and two adverse ticks.
+    float unitRisk = ticks * syminfo.mintick + 2 * syminfo.mintick + 0.01
+    int qty = int(math.floor(math.min(248 / unitRisk, strategy.equity / (close + syminfo.mintick))))
+    if ticks > 0 and qty > 0 and side != 0 and (not requireFlow or side * signedVolume / total >= 0.10)
+        strategy.entry("Open15", side == 1 ? strategy.long : strategy.short, qty=qty)
+        strategy.exit("Stop", "Open15", loss=ticks)
+if strategy.position_size != 0 and (minuteET >= 614 or time - start >= 44 * 60000)
+    strategy.close("Open15")

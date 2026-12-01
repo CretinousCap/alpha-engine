@@ -1,0 +1,29 @@
+{
+  "input_sha256": {
+    "nov-morning.json": "2a65a1d9b2bc892ee782e3ccb2b7eaf98b0c515ef84835bee02b466d90f54c94",
+    "plots-retry.json": "fb541b4dd34c406b9b797849d1c0992af09531cfd6eb102779e9c5403b6eafbb"
+  },
+  "flow": {
+    "flow_ratio": -0.05839271641991248,
+    "side": 1,
+    "opening_range": 29.283900000000017,
+    "stop_ticks": 1465,
+    "status": "no_signal"
+  },
+  "control": {
+    "flow_ratio": -0.05839271641991248,
+    "side": 1,
+    "opening_range": 29.283900000000017,
+    "stop_ticks": 1465,
+    "status": "filled",
+    "quantity": 16,
+    "entry": 565.52,
+    "exit": 559.065,
+    "entry_epoch": 1796049900,
+    "exit_epoch": 1796051700,
+    "reason": "time",
+    "planned_risk_usd": 236.88,
+    "fixed_fees": 2.0,
+    "net_usd": -105.27999999999884
+  }
+}

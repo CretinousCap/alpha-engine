@@ -1,0 +1,1 @@
+{"args":{"timeframe":"1m","symbol":"AMEX:SPY","date_from":"2026-11-02","date_to":"2026-11-30","include_trades":32,"inputs":{"in_0":false}},"response":{"error":"too_many_runs: already running 2 scripts for this user; wait for them to finish and call again (run symbols one after another)","success":false}}
