@@ -1,0 +1,27 @@
+//@version=6
+indicator("Open15 first 30-second footprint (research)")
+if timeframe.period != "1" or syminfo.timezone != "America/New_York" or not chart.is_standard
+    runtime.error("Use a standard US Eastern one-minute chart")
+childFootprint() =>
+    footprint fp = request.footprint(10, 70, 300)
+    [time, time_close, not na(fp) ? fp.delta() : na, not na(fp) ? fp.total_volume() : na]
+
+[starts, ends, deltas, volumes] = request.security_lower_tf(syminfo.tickerid, "30S", childFootprint())
+int opening = timestamp("America/New_York", year, month, dayofmonth, 9, 30)
+var int seenSession = na
+var float firstDelta = na
+var float firstVolume = na
+if session.ismarket and barstate.isconfirmed and (na(seenSession) or seenSession != opening)
+    seenSession := opening
+    firstDelta := na
+    firstVolume := na
+    if time == opening
+        for [i, t] in starts
+            float delta = array.get(deltas, i)
+            float vol = array.get(volumes, i)
+            if t == opening and array.get(ends, i) == t + 30000 and vol > 0 and math.abs(delta) <= vol
+                firstDelta := delta
+                firstVolume := vol
+plot(seenSession / 1000, "Session open (Unix seconds)")
+plot(firstDelta, "Opening 30-second footprint delta")
+plot(firstVolume, "Opening 30-second footprint volume")
